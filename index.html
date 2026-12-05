@@ -169,7 +169,8 @@ h1{font-family:var(--f-display);font-weight:400;font-size:26px;line-height:1.15;
 .mtitle{display:flex;align-items:baseline;gap:8px;padding:0 4px;min-width:0}
 .mtitle .y{font-family:var(--f-num);font-size:13px;color:var(--muted)}
 .mtitle strong{font-family:var(--f-display);font-weight:400;font-size:24px;line-height:1}
-.today-btn{margin-left:auto;border:1px solid var(--rule);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer}
+.bar-acts{margin-left:auto;display:flex;gap:6px;align-items:center}
+.today-btn{border:1px solid var(--rule);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer}
 main.wrap{display:grid;gap:30px;padding-block:16px 0}
 .card{background:var(--surface);border:1px solid var(--rule);border-radius:18px;padding:18px 18px 14px;box-shadow:var(--shadow)}
 .eyebrow{font-size:12px;color:var(--muted);letter-spacing:.1em}
@@ -252,6 +253,10 @@ h2{font-size:15px;font-weight:700;margin:0;letter-spacing:.04em}
 .row-amt{font-family:var(--f-num);font-variant-numeric:tabular-nums;font-size:16px;white-space:nowrap}
 .row-amt.in{color:var(--income)}
 .row-amt.xf{color:var(--muted)}
+.row-right{display:grid;justify-items:end;gap:2px}
+.row-bal{display:block;font-family:var(--f-num);font-variant-numeric:tabular-nums;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.row-bal.neg{color:var(--danger)}
+.more-row{display:block;width:100%;padding:12px 16px;border:0;border-top:1px solid var(--rule);background:var(--surface-2);color:var(--accent);font-size:14px;cursor:pointer}
 .row.flash{animation:flash 2.4s ease-out}
 @keyframes flash{0%,30%{background:var(--flash)}100%{background:transparent}}
 .empty{padding:32px 20px;text-align:center;color:var(--muted);font-size:14px;line-height:1.8}
@@ -430,7 +435,10 @@ h2{font-size:15px;font-weight:700;margin:0;letter-spacing:.04em}
         <button class="nav" id="next" type="button" aria-label="下个月">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button class="today-btn" id="toNow" type="button" hidden>回到本月</button>
+        <div class="bar-acts">
+          <button class="today-btn" id="toNow" type="button" hidden>回到本月</button>
+          <button class="today-btn" id="scopeBtn" type="button">按月查看</button>
+        </div>
       </div>
     </div>
 
@@ -456,6 +464,11 @@ h2{font-size:15px;font-weight:700;margin:0;letter-spacing:.04em}
         </div>
       </section>
 
+      <section aria-labelledby="h-list">
+        <div class="sec-head"><h2 id="h-list">明细</h2><div class="filters" id="filters"></div></div>
+        <div class="ledger" id="ledger"></div>
+      </section>
+
       <section aria-labelledby="h-daily">
         <div class="sec-head"><h2 id="h-daily">每天花了多少</h2><span class="sec-note num" id="dailyNote"></span></div>
         <div class="daily" id="daily"></div>
@@ -467,10 +480,6 @@ h2{font-size:15px;font-weight:700;margin:0;letter-spacing:.04em}
         <div class="cats" id="cats"></div>
       </section>
 
-      <section aria-labelledby="h-list">
-        <div class="sec-head"><h2 id="h-list">明细</h2><div class="filters" id="filters"></div></div>
-        <div class="ledger" id="ledger"></div>
-      </section>
     </main>
   </section>
 
@@ -626,7 +635,7 @@ async function makeFirebaseStore(cfg) {
     },
     watchAll(code, cb, onErr) {
       // 累计余额要用到所有月份的记录，单独监听整个账本
-      return fs.onSnapshot(entriesCol(code), snap => cb(snap.docs.map(d => d.data()), {fromCache: snap.metadata.fromCache}), onErr);
+      return fs.onSnapshot(entriesCol(code), snap => cb(snap.docs.map(d => Object.assign({id: d.id}, d.data())), {fromCache: snap.metadata.fromCache}), onErr);
     },
     newId(code) { return fs.doc(entriesCol(code)).id; },
     setEntry(code, id, data) { return fs.setDoc(fs.doc(db, "households", code, "entries", id), data); },
@@ -664,7 +673,7 @@ function makeDemoStore() {
       return () => listeners.delete(l);
     },
     watchAll(code, cb) {
-      const l = c => { if (c === code) cb(Object.values(load(code).entries), {fromCache: false}); };
+      const l = c => { if (c === code) cb(Object.entries(load(code).entries).map(([id, d]) => Object.assign({id}, d)), {fromCache: false}); };
       listeners.add(l); setTimeout(() => l(code), 0);
       return () => listeners.delete(l);
     },
@@ -678,7 +687,7 @@ function makeDemoStore() {
 /* ---------- state ---------- */
 const S = {
   store: null, code: null, view: "record",
-  month: curMonth(), entries: [], all: [], allLoaded: false, loaded: false, slow: false, meta: {fromCache: true, pending: false},
+  scope: "all", limit: 150, month: curMonth(), entries: [], all: [], allLoaded: false, loaded: false, slow: false, meta: {fromCache: true, pending: false},
   settings: {nameA: "", nameB: "", budgetCents: 0}, settingsExists: null,
   filter: {who: "all", cat: null},
   error: null, flash: new Set()
@@ -733,7 +742,7 @@ function renderSync() {
   $$(".sync").forEach(el => { el.dataset.s = s; el.querySelector(".syncText").textContent = t; });
 }
 
-function rowHtml(e) {
+function rowHtml(e, run, who) {
   const t = e.type === "in" ? "in" : e.type === "xfer" ? "xfer" : "out";
   const c = catOf(t, e.cat);
   const w = acct(e.who);
@@ -743,6 +752,8 @@ function rowHtml(e) {
     title = "转账";
     sub = `<span class="dot ${w}"></span><span>${esc(nm(w))}</span><span class="arrow" aria-label="转到">→</span><span class="dot ${to}"></span><span>${esc(nm(to))}</span>`;
     amt = fmt(e.cents); cls = " xf";
+    if (who === w) { amt = "−" + fmt(e.cents); cls = ""; }
+    else if (who === to) { amt = "+" + fmt(e.cents); cls = " in"; }
   } else if (t === "in") {
     title = "收入";
     sub = `<span class="dot j"></span><span>存入共同账户</span>`;
@@ -753,12 +764,41 @@ function rowHtml(e) {
     amt = "−" + fmt(e.cents);
   }
   if (e.note && t !== "in") sub += `<span aria-hidden="true">·</span><span class="note">${esc(e.note)}</span>`;
+  let bal = "";
+  const snap = run && run.get(e.id);
+  if (snap) {
+    const ws = who && who !== "all" ? [who] : t === "xfer" ? [w, acct(e.to)] : [w];
+    bal = ws.map(x => `<span class="row-bal${snap[x] < 0 ? " neg" : ""}">${who && who !== "all" ? "余额" : esc(shortNm(x)) + "余额"} ${money(snap[x])}</span>`).join("");
+  }
   return `<button type="button" class="row${S.flash.has(e.id) ? " flash" : ""}" data-act="edit" data-id="${esc(e.id)}">
     ${chip(c)}
     <span class="row-main"><span class="row-title">${esc(title)}</span><span class="row-sub">${sub}</span></span>
-    <span class="row-amt${cls}">${amt}</span></button>`;
+    <span class="row-right"><span class="row-amt${cls}">${amt}</span>${bal}</span></button>`;
 }
-const byTime = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.ts || 0) - (a.ts || 0);
+const byTime = (a, b) => (b.date || "").localeCompare(a.date || "") || (b.ts || 0) - (a.ts || 0) || String(b.id || "").localeCompare(String(a.id || ""));
+const isAll = () => S.scope === "all";
+// 整本账：本月用实时数据（刚记的一笔马上算进去），其他月份用整本账的监听
+function everything() {
+  if (!S.loaded) return S.all;
+  return S.all.filter(e => e.month !== S.month).concat(S.entries);
+}
+// 当前看的范围：默认全部累计，按月查看时只看所选月份
+const scoped = () => isAll() ? everything() : S.entries;
+const scopedLoaded = () => isAll() ? S.allLoaded : S.loaded;
+const money = c => (c < 0 ? "−" : "") + fmt(c);
+// 按时间顺序逐笔累计，得到每一笔记完之后三个账户的余额
+function runningBalances() {
+  const list = everything().slice().sort((a, b) => -byTime(a, b));
+  const bal = {a: 0, b: 0, j: 0}, after = new Map();
+  for (const e of list) {
+    const c = e.cents || 0, w = acct(e.who);
+    if (e.type === "in") bal[w] += c;
+    else if (e.type === "xfer") { bal[w] -= c; bal[acct(e.to)] += c; }
+    else bal[w] -= c;
+    after.set(e.id, {a: bal.a, b: bal.b, j: bal.j});
+  }
+  return after;
+}
 
 function renderToday() {
   const btn = $("#todayLine");
@@ -772,21 +812,25 @@ function renderToday() {
       ? `<span><b>今天 ${list.length} 笔</b> · 支出 <span class="num">${eur(out)}</span></span><span aria-hidden="true">账本 ›</span>`
       : `<span>今天还没记账</span><span aria-hidden="true">账本 ›</span>`;
   $("#recent").hidden = !list.length;
-  $("#recentList").innerHTML = list.map(rowHtml).join("");
+  $("#recentList").innerHTML = list.map(e => rowHtml(e)).join("");
 }
 
 function renderHeader() {
   const {y, m} = ym(S.month);
   $("#mYear").textContent = y;
   $("#mMonth").textContent = m + "月";
-  $("#toNow").hidden = S.month === curMonth();
+  const all = isAll();
+  if (all) { $("#mYear").textContent = ""; $("#mMonth").textContent = "全部累计"; }
+  $("#prev").hidden = all; $("#next").hidden = all;
+  $("#toNow").hidden = all || S.month === curMonth();
+  $("#scopeBtn").textContent = all ? "按月查看" : "看全部";
   $("#members").innerHTML = ACCTS.map(w => `<span class="mem"><i class="av ${w}">${esc(initial(w))}</i>${esc(nm(w))}</span>`).join("");
 }
 
 function totals() {
   let out = 0, inc = 0;
   const acc = {a: {in: 0, out: 0}, b: {in: 0, out: 0}, j: {in: 0, out: 0}};
-  for (const e of S.entries) {
+  for (const e of scoped()) {
     const c = e.cents || 0, w = acct(e.who);
     if (e.type === "in") { inc += c; acc[w].in += c; }
     else if (e.type === "xfer") { acc[w].out += c; acc[acct(e.to)].in += c; }
@@ -804,28 +848,27 @@ function balances() {
     else if (e.type === "xfer") { bal[w] -= c; bal[acct(e.to)] += c; }
     else bal[w] -= c;
   };
-  // 本月用当前月份的实时数据（刚记的一笔会马上算进去），之前的月份用整本账
-  for (const e of S.all) if (e.month && e.month < S.month) add(e);
-  for (const e of S.entries) add(e);
+  for (const e of everything()) if (isAll() || (e.month && e.month <= S.month)) add(e);
   return bal;
 }
 
 function renderSummary() {
   const {m} = ym(S.month);
   const t = totals();
-  $("#outLabel").textContent = `${m}月支出`;
+  const all = isAll();
+  $("#outLabel").textContent = all ? "累计支出" : `${m}月支出`;
   $("#outTotal").textContent = fmt(t.out);
   $("#inTotal").textContent = fmt(t.inc);
   const bal = t.inc - t.out;
   const balEl = $("#balance");
   balEl.textContent = (bal < 0 ? "−" : "") + fmt(bal);
   balEl.className = "num" + (bal < 0 ? " neg" : "");
-  $("#count").textContent = `${S.entries.length} 笔`;
+  $("#count").textContent = `${scoped().length} 笔`;
 
   const budget = S.settings.budgetCents || 0;
   const bb = $("#budgetBox");
-  bb.hidden = !(budget > 0);
-  if (budget > 0) {
+  bb.hidden = !(budget > 0) || all;
+  if (budget > 0 && !all) {
     const pct = t.out / budget * 100;
     bb.dataset.s = pct > 100 ? "over" : pct >= 85 ? "warn" : "ok";
     $("#budgetText").textContent = `预算 ${eur(budget)} · 已用 ${Math.round(pct)}%`;
@@ -835,15 +878,13 @@ function renderSummary() {
 
   const ready = S.allLoaded;
   const bals = balances();
-  const isNow = S.month === curMonth();
-  $("#acctEyebrow").textContent = isNow ? "三个账户 · 累计余额" : `三个账户 · 截至${m}月底的余额`;
-  const money = c => (c < 0 ? "−" : "") + fmt(c);
+  $("#acctEyebrow").textContent = all ? "三个账户 · 当前余额" : `三个账户 · 截至${m}月底的余额`;
   $("#acctRows").innerHTML = ["j", "a", "b"].map(w => {
     const a = t.acc[w], net = a.in - a.out, b = bals[w];
     return `<button type="button" class="acctrow" data-act="who" data-who="${w}" aria-pressed="${S.filter.who === w}">
       <i class="av ${w}">${esc(initial(w))}</i>
-      <span class="an"><b>${esc(nm(w))}</b><small>${m}月 进 ${fmt(a.in)} · 出 ${fmt(a.out)}</small></span>
-      <span class="abal"><span class="anet ${b < 0 ? "neg" : ""}" aria-label="余额">${ready ? money(b) : "…"}</span><small>${m}月 <span class="num ${net > 0 ? "pos" : net < 0 ? "neg" : ""}">${signed(net)}</span></small></span></button>`;
+      <span class="an"><b>${esc(nm(w))}</b><small>${all ? "累计" : m + "月"} 进 ${fmt(a.in)} · 出 ${fmt(a.out)}</small></span>
+      <span class="abal"><span class="anet ${b < 0 ? "neg" : ""}" aria-label="余额">${ready ? money(b) : "…"}</span>${all ? "" : `<small>${m}月 <span class="num ${net > 0 ? "pos" : net < 0 ? "neg" : ""}">${signed(net)}</span></small>`}</span></button>`;
   }).join("");
   const tot = bals.a + bals.b + bals.j;
   const te = $("#acctTotal");
@@ -851,7 +892,40 @@ function renderSummary() {
   te.innerHTML = `<span>三个账户合计</span><span class="num${tot < 0 ? " neg" : ""}">€${money(tot)}</span>`;
 }
 
+function renderMonthly() {
+  $("#h-daily").textContent = "每月花了多少";
+  const cm = curMonth();
+  const sums = new Map();
+  let first = cm;
+  for (const e of everything()) {
+    if (!e.month) continue;
+    if (e.month < first) first = e.month;
+    if (e.type === "out") sums.set(e.month, (sums.get(e.month) || 0) + (e.cents || 0));
+  }
+  // 最近 12 个月（从第一笔记录的月份开始）
+  const months = [];
+  let {y, m} = ym(cm);
+  for (let i = 0; i < 12; i++) {
+    const k = `${y}-${pad(m)}`;
+    months.unshift(k);
+    if (k <= first) break;
+    m--; if (m < 1) { m = 12; y--; }
+  }
+  let max = 0, total = 0;
+  for (const k of months) { const v = sums.get(k) || 0; max = Math.max(max, v); total += v; }
+  $("#dailyNote").textContent = total > 0 ? `月均 ${eur(Math.round(total / months.length))} · 最高 ${eur(max)}` : "";
+  $("#daily").innerHTML = months.map(k => {
+    const v = sums.get(k) || 0, {y: yy, m: mm} = ym(k);
+    return v > 0
+      ? `<button type="button" class="d${k === cm ? " today" : ""}" style="--p:${(v / max * 100).toFixed(2)}" data-act="month" data-month="${k}" aria-label="${yy}年${mm}月 支出 ${fmt(v)} 欧元，点开按月查看"><i></i></button>`
+      : `<span class="d"><i></i></span>`;
+  }).join("");
+  $("#ticks").innerHTML = months.map(k => `<span class="${k === cm ? "t-today" : ""}">${ym(k).m}月</span>`).join("");
+}
+
 function renderDaily() {
+  if (isAll()) { renderMonthly(); return; }
+  $("#h-daily").textContent = "每天花了多少";
   const n = daysIn(S.month);
   const cm = curMonth();
   const tDay = S.month === cm ? Number(todayStr().slice(8)) : 0;
@@ -883,8 +957,8 @@ function renderCats() {
   const box = $("#cats");
   const agg = new Map();
   let total = 0;
-  for (const e of S.entries) if (e.type === "out") { agg.set(e.cat, (agg.get(e.cat) || 0) + (e.cents || 0)); total += e.cents || 0; }
-  if (!total) { box.innerHTML = `<div class="muted-line">${S.loaded ? "这个月还没有支出。" : "正在读取…"}</div>`; return; }
+  for (const e of scoped()) if (e.type === "out") { agg.set(e.cat, (agg.get(e.cat) || 0) + (e.cents || 0)); total += e.cents || 0; }
+  if (!total) { box.innerHTML = `<div class="muted-line">${scopedLoaded() ? (isAll() ? "还没有支出。" : "这个月还没有支出。") : "正在读取…"}</div>`; return; }
   const rows = [...agg.entries()].sort((a, b) => b[1] - a[1]);
   const max = rows[0][1];
   box.innerHTML = rows.map(([name, v]) => {
@@ -909,18 +983,24 @@ const touches = (e, w) => acct(e.who) === w || (e.type === "xfer" && acct(e.to) 
 function renderLedger() {
   const box = $("#ledger");
   const {m} = ym(S.month);
-  if (!S.entries.length) {
-    box.innerHTML = !S.loaded
-      ? `<div class="empty">正在读取 ${m} 月的账…</div>`
-      : `<div class="empty"><strong>${m}月还没有记账</strong>点下方「记一笔」开始，另一半那边会马上看到。</div>`;
+  const all = isAll();
+  const src = scoped();
+  if (!src.length) {
+    box.innerHTML = !scopedLoaded()
+      ? `<div class="empty">正在读取${all ? "" : ` ${m} 月的`}账…</div>`
+      : `<div class="empty"><strong>${all ? "" : m + "月"}还没有记账</strong>点下方「记一笔」开始，另一半那边会马上看到。</div>`;
     return;
   }
   const f = S.filter;
-  const list = S.entries.filter(e => (f.who === "all" || touches(e, f.who)) && (!f.cat || (e.type === "out" && e.cat === f.cat)));
+  const run = S.allLoaded ? runningBalances() : null;
+  const list = src.filter(e => (f.who === "all" || touches(e, f.who)) && (!f.cat || (e.type === "out" && e.cat === f.cat)));
   if (!list.length) { box.innerHTML = `<div class="empty">没有符合筛选条件的记录。<br><button type="button" class="linkish" data-act="clear">清除筛选</button></div>`; return; }
   list.sort(byTime);
+  const more = list.length - S.limit;
+  const shown = more > 0 ? list.slice(0, S.limit) : list;
   const groups = [];
-  for (const e of list) { const g = groups[groups.length - 1]; if (g && g.date === e.date) g.items.push(e); else groups.push({date: e.date, items: [e]}); }
+  const thisYear = Number(todayStr().slice(0, 4));
+  for (const e of shown) { const g = groups[groups.length - 1]; if (g && g.date === e.date) g.items.push(e); else groups.push({date: e.date, items: [e]}); }
   const today = todayStr();
   box.innerHTML = groups.map(g => {
     const [yy, mm, dd] = (g.date || "0000-00-00").split("-").map(Number);
@@ -928,8 +1008,8 @@ function renderLedger() {
     let o = 0, i = 0;
     for (const e of g.items) { if (e.type === "out") o += e.cents || 0; else if (e.type === "in") i += e.cents || 0; }
     const right = [o ? `支 ${fmt(o)}` : "", i ? `收 ${fmt(i)}` : ""].filter(Boolean).join(" · ");
-    return `<div class="day" id="day-${esc(g.date)}"><div class="day-head"><span><b>${mm}月${dd}日</b> ${dow}${g.date === today ? " · 今天" : ""}</span><span class="num">${right}</span></div>${g.items.map(rowHtml).join("")}</div>`;
-  }).join("");
+    return `<div class="day" id="day-${esc(g.date)}"><div class="day-head"><span><b>${yy !== thisYear ? yy + "年" : ""}${mm}月${dd}日</b> ${dow}${g.date === today ? " · 今天" : ""}</span><span class="num">${right}</span></div>${g.items.map(e => rowHtml(e, run, f.who)).join("")}</div>`;
+  }).join("") + (more > 0 ? `<button type="button" class="more-row" data-act="more">再显示 ${Math.min(more, 150)} 笔（还有 ${more} 笔）</button>` : "");
 }
 
 /* ---------- toast & errors ---------- */
@@ -968,7 +1048,7 @@ function subscribeAll() {
     if (code !== S.code) return;
     S.all = list;
     if (!meta.fromCache || list.length) S.allLoaded = true;
-    renderSummary();
+    render();
   }, () => {});
 }
 
@@ -1047,7 +1127,7 @@ async function enter(code, verify) {
   }
   S.code = code; ls("ledger.code", code);
   S.settingsExists = null; S.settings = {nameA: "", nameB: "", budgetCents: 0}; S.error = null;
-  S.filter = {who: "all", cat: null}; S.month = curMonth();
+  S.filter = {who: "all", cat: null}; S.month = curMonth(); S.scope = "all"; S.limit = 150;
   if (normCode(location.hash.slice(1)) !== code) history.replaceState(null, "", location.pathname + location.search + "#" + code);
   $("#welcome").hidden = true; $("#app").hidden = false;
   resetForm();
@@ -1292,7 +1372,7 @@ function leaveLedger() {
 function shiftMonth(delta) {
   let {y, m} = ym(S.month);
   m += delta; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; }
-  S.month = `${y}-${pad(m)}`; S.filter.cat = null;
+  S.month = `${y}-${pad(m)}`; S.filter.cat = null; S.limit = 150;
   subscribeMonth();
 }
 
@@ -1300,6 +1380,13 @@ function shiftMonth(delta) {
 $("#prev").addEventListener("click", () => shiftMonth(-1));
 $("#next").addEventListener("click", () => shiftMonth(1));
 $("#toNow").addEventListener("click", () => { S.month = curMonth(); S.filter.cat = null; subscribeMonth(); });
+function setScope(scope, month) {
+  S.scope = scope; S.filter.cat = null; S.limit = 150;
+  const m = scope === "month" && month ? month : curMonth();
+  if (m !== S.month) { S.month = m; subscribeMonth(); } else render();
+  window.scrollTo(0, 0);
+}
+$("#scopeBtn").addEventListener("click", () => setScope(isAll() ? "month" : "all"));
 $$(".tab").forEach(t => t.addEventListener("click", () => showView(t.dataset.view)));
 $("#scrim").addEventListener("click", closeSheets);
 $("#delBtn").addEventListener("click", deleteEntry);
@@ -1370,7 +1457,9 @@ document.addEventListener("click", e => {
   else if (act === "cat") { S.filter.cat = S.filter.cat === el.dataset.cat ? null : el.dataset.cat; render(); }
   else if (act === "clearcat") { S.filter.cat = null; render(); }
   else if (act === "clear") { S.filter = {who: "all", cat: null}; render(); }
-  else if (act === "edit") { const en = S.entries.find(x => x.id === el.dataset.id); if (en) openEdit(en); }
+  else if (act === "edit") { const id = el.dataset.id; const en = S.entries.find(x => x.id === id) || S.all.find(x => x.id === id); if (en) openEdit(en); }
+  else if (act === "more") { S.limit += 150; render(); }
+  else if (act === "month") setScope("month", el.dataset.month);
   else if (act === "go-today") {
     showView("ledger");
     const t = document.getElementById("day-" + todayStr());
